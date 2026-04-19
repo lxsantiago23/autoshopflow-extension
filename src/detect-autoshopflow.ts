@@ -8,5 +8,3 @@
 const version = chrome.runtime.getManifest().version;
 document.documentElement.setAttribute("data-asf-extension", version);
 document.documentElement.setAttribute("data-asf-extension-installed", "true");
-
-export {};

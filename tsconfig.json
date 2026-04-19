@@ -11,8 +11,7 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "types": ["chrome"],
-    "isolatedModules": true
+    "types": ["chrome"]
   },
   "include": ["src/**/*"]
 }

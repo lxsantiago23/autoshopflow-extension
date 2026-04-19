@@ -9,8 +9,6 @@
  *   5. Heartbeat every HEARTBEAT_INTERVAL_MS to /api/shopboss/status
  */
 
-type ShopbossResourceKey = "appointments" | "customers" | "employees" | "repairOrders" | "vehicles";
-
 interface StoredSettings {
   autoshopflowUrl: string;
   tenantToken: string;

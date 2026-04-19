@@ -6,7 +6,7 @@
   "description": "Bridges your authenticated Shop Boss session into AutoShop Flow's AI workflows. No credentials stored. Approval-gated.",
   "author": "824 PR Media Holding LLC",
 
-  "permissions": ["storage", "scripting"],
+  "permissions": ["storage", "alarms"],
   "host_permissions": [
     "*://*.shopbosspro.com/*",
     "*://shopbosspro.com/*",

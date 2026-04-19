@@ -11,8 +11,6 @@
  * authenticated session.
  */
 
-type ShopbossResourceKey = "appointments" | "customers" | "employees" | "repairOrders" | "vehicles";
-
 interface EndpointRule {
   readonly resource: ShopbossResourceKey;
   readonly pattern: RegExp;
@@ -112,5 +110,3 @@ class PatchedXHR extends OriginalXHR {
   }
 }
 window.XMLHttpRequest = PatchedXHR as unknown as typeof XMLHttpRequest;
-
-export {};

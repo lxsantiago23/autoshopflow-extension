@@ -7,14 +7,6 @@
  * to the background worker.
  */
 
-type ShopbossResourceKey = "appointments" | "customers" | "employees" | "repairOrders" | "vehicles";
-
-interface AsfMessage {
-  __asf: true;
-  resource: ShopbossResourceKey;
-  records: unknown[];
-}
-
 window.addEventListener("message", (event) => {
   if (event.source !== window) return;
   const data = event.data as AsfMessage | undefined;
@@ -28,5 +20,3 @@ window.addEventListener("message", (event) => {
     console.debug("[AutoShop Flow] relay sendMessage failed", err);
   }
 });
-
-export {};
