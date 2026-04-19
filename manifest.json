@@ -9,7 +9,9 @@
   "permissions": ["storage", "scripting"],
   "host_permissions": [
     "*://*.shopbosspro.com/*",
-    "*://shopbosspro.com/*"
+    "*://shopbosspro.com/*",
+    "https://autoshopflow.app/*",
+    "http://localhost:3000/*"
   ],
 
   "background": {
@@ -34,6 +36,16 @@
         "*://shopbosspro.com/*"
       ],
       "js": ["content-relay.js"],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "ISOLATED"
+    },
+    {
+      "matches": [
+        "https://autoshopflow.app/*",
+        "http://localhost:3000/*"
+      ],
+      "js": ["detect-autoshopflow.js"],
       "run_at": "document_start",
       "all_frames": false,
       "world": "ISOLATED"
