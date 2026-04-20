@@ -16,12 +16,20 @@ interface EndpointRule {
   readonly pattern: RegExp;
 }
 
+// ShopBoss v2 uses PHP+DataTables AJAX, not REST endpoints.
+// Patterns discovered by inspecting Network tab on live ShopBoss pages.
 const ENDPOINT_RULES: readonly EndpointRule[] = [
-  { resource: "appointments", pattern: /\/api\/v1\/appointments(\b|\/|\?)/ },
-  { resource: "customers",    pattern: /\/api\/v1\/customers(\b|\/|\?)/ },
-  { resource: "employees",    pattern: /\/api\/v1\/employees(\b|\/|\?)/ },
-  { resource: "repairOrders", pattern: /\/api\/v1\/repair_orders(\b|\/|\?)/ },
-  { resource: "vehicles",     pattern: /\/api\/v1\/vehicles(\b|\/|\?)/ },
+  // Appointment Calendar — calendardata.php returns {data:[...]} DataTables payload
+  { resource: "appointments", pattern: /calendardata\.php/ },
+  // Customers list — customer-data-json.php returns {data:[...]} DataTables payload
+  { resource: "customers",    pattern: /customer-data-json\.php/ },
+  // Repair Orders — WIP search (open+closed), History search, Find RO
+  // wipsearchclosed.php?shopid=X&sf=<query>&gp=yes fires on every WIP keystroke
+  { resource: "repairOrders", pattern: /wipsearchclosed\.php|wipsearch\.php|rosearch\.php|findro\.php|history-data(?:-json)?\.php/ },
+  // Employees — schedule employee picker (endpoint TBD)
+  { resource: "employees",    pattern: /employee-data(?:-json)?\.php|getemployees\.php/ },
+  // Vehicles — vehicle lookup on RO detail (endpoint TBD)
+  { resource: "vehicles",     pattern: /vehicle-data(?:-json)?\.php|getvehicles\.php|vehiclesearch\.php/ },
 ];
 
 function matchEndpoint(url: string): ShopbossResourceKey | null {

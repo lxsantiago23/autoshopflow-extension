@@ -12,6 +12,7 @@ interface StatusResponse {
   lastIngestAt: string | null;
   lastIngestOk: boolean;
   lastIngestError: string | null;
+  lastIngestErrorDescription: string | null;
 }
 
 const urlEl = document.getElementById("url") as HTMLInputElement;
@@ -56,11 +57,11 @@ async function refreshStatus(): Promise<void> {
   }
   if (res.lastIngestError) {
     setBadge("err", "Error");
-    statusDetail.textContent = `Last error: ${res.lastIngestError}`;
+    statusDetail.textContent = res.lastIngestErrorDescription ?? `Error: ${res.lastIngestError}`;
     return;
   }
   setBadge("warn", "Waiting");
-  statusDetail.textContent = "Configured — waiting for first Shop Boss session capture.";
+  statusDetail.textContent = "Configured — navigate to Customers or WIP in Shop Boss to start ingest.";
 }
 
 saveBtn.addEventListener("click", async () => {
