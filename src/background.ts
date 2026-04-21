@@ -15,6 +15,25 @@ interface StoredSettings {
   enabled: boolean;
 }
 
+// ── Rate limiter (V-E5) ───────────────────────────────────────────────────────
+// 60 ops/hour sliding window — persisted in chrome.storage.local across restarts.
+
+const RATE_LIMIT_OPS = 60;
+const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+
+async function checkRateLimit(): Promise<{ allowed: boolean; remaining: number }> {
+  const stored = await chrome.storage.local.get({ asfWriteTimestamps: [] });
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const recent: number[] = (stored.asfWriteTimestamps as number[]).filter((t: number) => t > cutoff);
+  if (recent.length >= RATE_LIMIT_OPS) {
+    return { allowed: false, remaining: 0 };
+  }
+  recent.push(now);
+  await chrome.storage.local.set({ asfWriteTimestamps: recent });
+  return { allowed: true, remaining: RATE_LIMIT_OPS - recent.length };
+}
+
 interface IngestMessage {
   type: "ingest";
   resource: ShopbossResourceKey;
@@ -30,7 +49,12 @@ interface SetSettingsMessage {
   settings: Partial<StoredSettings>;
 }
 
-type ExtensionMessage = IngestMessage | GetStatusMessage | SetSettingsMessage;
+interface WriteResultMessage {
+  type: "write-result";
+  result: AsfWriteResult;
+}
+
+type ExtensionMessage = IngestMessage | GetStatusMessage | SetSettingsMessage | WriteResultMessage;
 
 const INGEST_INTERVAL_MS = 15_000;       // alarm period — Chrome may enforce 1 min minimum
 const MAX_RECORDS_PER_RESOURCE = 150;    // cap per resource to keep POST well under 1 MB
@@ -161,17 +185,111 @@ async function flushBuffer(): Promise<void> {
   }
 }
 
+// ── Write command polling (V-E1..V-E3) ───────────────────────────────────────
+
+const WRITE_POLL_INTERVAL_MINUTES = 0.5; // 30s — Chrome enforces 1 min minimum in production
+
+async function getActiveShopBossTab(): Promise<chrome.tabs.Tab | null> {
+  const tabs = await chrome.tabs.query({ url: ["*://*.shopbosspro.com/*", "*://shopbosspro.com/*"] });
+  return tabs.find((t) => t.active) ?? tabs[0] ?? null;
+}
+
+async function pollPendingWrites(): Promise<void> {
+  const settings = await getSettings();
+  if (!settings.enabled || !settings.tenantToken.trim()) return;
+
+  const endpoint = new URL("/api/shopboss/pending-writes", settings.autoshopflowUrl).toString();
+
+  let commands: AsfWriteCommand[];
+  try {
+    const res = await fetch(endpoint, {
+      headers: { Authorization: `Bearer ${settings.tenantToken}` },
+    });
+    if (!res.ok) return;
+    const json = await res.json() as { commands?: AsfWriteCommand[] };
+    commands = json.commands ?? [];
+  } catch {
+    return; // network error — try next interval
+  }
+
+  if (commands.length === 0) return;
+
+  const tab = await getActiveShopBossTab();
+  if (!tab?.id) {
+    console.warn("[AutoShop Flow] pending writes but no active Shop Boss tab");
+    return;
+  }
+
+  const resultEndpoint = new URL("/api/shopboss/write-result", settings.autoshopflowUrl).toString();
+
+  for (const command of commands) {
+    // Expiry check
+    if (Date.now() > command.expiresAt) {
+      void reportWriteResult(resultEndpoint, settings.tenantToken, {
+        commandId: command.commandId, ok: false, message: "command_expired",
+      });
+      continue;
+    }
+
+    // Rate limit check
+    const rate = await checkRateLimit();
+    if (!rate.allowed) {
+      void reportWriteResult(resultEndpoint, settings.tenantToken, {
+        commandId: command.commandId, ok: false, message: "rate_limit_exceeded",
+      });
+      continue;
+    }
+
+    // Dispatch to content script in the Shop Boss tab
+    try {
+      const result = await chrome.tabs.sendMessage(tab.id, {
+        type: "asf-write",
+        command,
+      }) as AsfWriteResult | undefined;
+
+      void reportWriteResult(resultEndpoint, settings.tenantToken, result ?? {
+        commandId: command.commandId, ok: false, message: "content_script_no_response",
+      });
+    } catch (err) {
+      void reportWriteResult(resultEndpoint, settings.tenantToken, {
+        commandId: command.commandId,
+        ok: false,
+        message: err instanceof Error ? err.message : "dispatch_error",
+      });
+    }
+  }
+}
+
+async function reportWriteResult(
+  endpoint: string,
+  token: string,
+  result: AsfWriteResult,
+): Promise<void> {
+  try {
+    await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(result),
+    });
+  } catch {
+    // network error — result lost, server will re-queue on next poll if not expired
+  }
+}
+
 // Periodic flush
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "asf-flush") void flushBuffer();
+  if (alarm.name === "asf-write-poll") void pollPendingWrites();
 });
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create("asf-flush", { periodInMinutes: INGEST_INTERVAL_MS / 60_000 });
+  chrome.alarms.create("asf-write-poll", { periodInMinutes: WRITE_POLL_INTERVAL_MINUTES });
 });
 
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create("asf-flush", { periodInMinutes: INGEST_INTERVAL_MS / 60_000 });
+  chrome.alarms.create("asf-write-poll", { periodInMinutes: WRITE_POLL_INTERVAL_MINUTES });
 });
 
 // Message handling — content script pushes ingest, popup/options queries status

@@ -16,3 +16,20 @@ declare interface AsfMessage {
   resource: ShopbossResourceKey;
   records: unknown[];
 }
+
+declare type AsfWriteAction = "create_ro" | "attach_image_to_ro" | "book_slot";
+
+declare interface AsfWriteCommand {
+  commandId: string;
+  action: AsfWriteAction;
+  payload: Record<string, unknown>;
+  issuedAt: number;
+  expiresAt: number;
+}
+
+declare interface AsfWriteResult {
+  commandId: string;
+  ok: boolean;
+  message: string;
+  requiresManualStep?: boolean;
+}
