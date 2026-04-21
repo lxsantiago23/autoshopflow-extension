@@ -185,6 +185,34 @@ async function flushBuffer(): Promise<void> {
   }
 }
 
+// ── V-C3: media proxy pre-fetch ──────────────────────────────────────────────
+
+/** Downloads a Twilio media URL via the AutoShop Flow media proxy and returns
+ *  a base64 data URL. Called before dispatching attach_image_to_ro to the
+ *  content script so the isolated world doesn't need cross-origin fetch access. */
+async function fetchImageAsDataUrl(
+  imageUrl: string,
+  autoshopflowUrl: string,
+  token: string,
+): Promise<string | null> {
+  try {
+    const proxyUrl = new URL("/api/shopboss/media-proxy", autoshopflowUrl);
+    proxyUrl.searchParams.set("url", imageUrl);
+    const res = await fetch(proxyUrl.toString(), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get("content-type") ?? "image/jpeg";
+    const buf = await res.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return `data:${contentType};base64,${btoa(binary)}`;
+  } catch {
+    return null;
+  }
+}
+
 // ── Write command polling (V-E1..V-E3) ───────────────────────────────────────
 
 const WRITE_POLL_INTERVAL_MINUTES = 0.5; // 30s — Chrome enforces 1 min minimum in production
@@ -240,11 +268,28 @@ async function pollPendingWrites(): Promise<void> {
       continue;
     }
 
+    // For image intake commands: pre-fetch the image via media proxy and
+    // inject imageDataUrl into the payload so the content script can assign
+    // it to the file input without needing cross-origin fetch access.
+    let dispatchCommand: AsfWriteCommand = command;
+    if (command.action === "attach_image_to_ro") {
+      const imgUrl = String((command.payload as Record<string, unknown>)?.imageUrl ?? "").trim();
+      if (imgUrl) {
+        const dataUrl = await fetchImageAsDataUrl(imgUrl, settings.autoshopflowUrl, settings.tenantToken);
+        if (dataUrl) {
+          dispatchCommand = {
+            ...command,
+            payload: { ...(command.payload as Record<string, unknown>), imageDataUrl: dataUrl },
+          };
+        }
+      }
+    }
+
     // Dispatch to content script in the Shop Boss tab
     try {
       const result = await chrome.tabs.sendMessage(tab.id, {
         type: "asf-write",
-        command,
+        command: dispatchCommand,
       }) as AsfWriteResult | undefined;
 
       void reportWriteResult(resultEndpoint, settings.tenantToken, result ?? {

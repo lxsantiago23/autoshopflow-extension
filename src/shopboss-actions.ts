@@ -184,13 +184,14 @@ export async function createRO(payload: Record<string, unknown>): Promise<Action
 // TUNE: inspect the RO detail page "Files" or "Photos" tab in DevTools.
 //
 export async function attachImageToRO(payload: Record<string, unknown>): Promise<ActionResult> {
-  const { orderNumber, imageUrl, filename } = payload as {
+  const { orderNumber, imageUrl, imageDataUrl, filename } = payload as {
     orderNumber?: string;
     imageUrl?: string;
+    imageDataUrl?: string; // base64 data URL pre-fetched by background via media proxy (V-C3)
     filename?: string;
   };
 
-  if (!imageUrl) return { ok: false, message: "imageUrl_missing" };
+  if (!imageUrl && !imageDataUrl) return { ok: false, message: "imageUrl_missing" };
 
   // Step 1: try to find RO search input and navigate to the RO
   const SEARCH_SELECTORS = [
@@ -244,10 +245,7 @@ export async function attachImageToRO(payload: Record<string, unknown>): Promise
     await new Promise((r) => setTimeout(r, 500));
   }
 
-  // Step 4: download image from Twilio URL and re-upload via file input
-  // Note: direct fetch of Twilio media URLs requires Twilio credentials in the header.
-  // The server should pre-fetch and serve the image via a proxied URL.
-  // For now, we flag requiresManualStep to indicate the upload needs server-side proxy (V-C3).
+  // Step 4: assign image to file input via DataTransfer
   const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
   if (!fileInput) {
     return {
@@ -257,12 +255,42 @@ export async function attachImageToRO(payload: Record<string, unknown>): Promise
     };
   }
 
-  // Flag: image download + DataTransfer injection is ready to wire once V-C3 (Twilio media proxy) lands
-  return {
-    ok: false,
-    message: `media_proxy_pending — file input found on RO ${orderNumber}; wire V-C3 Twilio media proxy to complete`,
-    requiresManualStep: true,
-  };
+  if (!imageDataUrl) {
+    // Background did not inject imageDataUrl (proxy unavailable or creds missing).
+    return {
+      ok: false,
+      message: `media_proxy_pending — file input found on RO ${orderNumber}; ensure TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN are set`,
+      requiresManualStep: true,
+    };
+  }
+
+  try {
+    const [header, base64] = imageDataUrl.split(",");
+    const mimeMatch = header?.match(/data:([^;]+);/);
+    const mime = mimeMatch?.[1] ?? "image/jpeg";
+    const ext = mime.split("/")[1] ?? "jpg";
+    const binary = atob(base64 ?? "");
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+    const file = new File([new Blob([bytes], { type: mime })], filename ?? `ro-image-${Date.now()}.${ext}`, { type: mime });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+    // Attempt to trigger upload/save button
+    const UPLOAD_SAVE_SELECTORS = ['button[type="submit"]', '#save-files, .btn-upload, button[name*="upload"]'];
+    for (const sel of UPLOAD_SAVE_SELECTORS) { if (clickElement(sel)) break; }
+
+    return { ok: true, message: `Image attached to RO ${orderNumber ?? "unknown"}: ${file.name}` };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `image_attach_failed: ${err instanceof Error ? err.message : String(err)}`,
+      requiresManualStep: true,
+    };
+  }
 }
 
 // ── V-E3: bookSlot ────────────────────────────────────────────────────────────
