@@ -8,7 +8,7 @@
  * Runs in ISOLATED world: has chrome.runtime + full document access.
  */
 
-import { isShopBossLoggedIn, createRO, attachImageToRO, bookSlot } from "./shopboss-actions.ts";
+import { isShopBossLoggedIn, createRO, attachImageToRO, bookSlot } from "./shopboss-actions";
 
 // ── READ path: relay ingest messages from MAIN world ─────────────────────────
 
