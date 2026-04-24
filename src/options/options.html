@@ -47,6 +47,14 @@
     .warn { color: var(--amber); border: 1px solid rgba(251,191,36,0.3); background: rgba(251,191,36,0.08); }
     .err { color: var(--red); border: 1px solid rgba(248,113,113,0.3); background: rgba(248,113,113,0.08); }
     .hint { font-size: 11px; color: var(--muted); line-height: 1.5; margin-top: 4px; }
+    .save-status {
+      font-size: 12px; color: var(--muted);
+      opacity: 0; transition: opacity 0.25s ease;
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+    .save-status.visible { opacity: 1; }
+    .save-status.ok { color: var(--green); }
+    .save-status.err { color: var(--red); }
     a { color: var(--primary); }
   </style>
 </head>
@@ -87,6 +95,7 @@
     <div class="row">
       <button id="save">Save</button>
       <button id="test" class="secondary">Test Connection</button>
+      <span id="saveStatus" class="save-status" aria-live="polite"></span>
     </div>
   </div>
 

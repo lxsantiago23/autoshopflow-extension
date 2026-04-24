@@ -23,6 +23,39 @@ const saveBtn = document.getElementById("save") as HTMLButtonElement;
 const testBtn = document.getElementById("test") as HTMLButtonElement;
 const statusBadge = document.getElementById("statusBadge") as HTMLSpanElement;
 const statusDetail = document.getElementById("statusDetail") as HTMLDivElement;
+const saveStatusEl = document.getElementById("saveStatus") as HTMLSpanElement;
+
+const STORAGE_LAST_SAVED_KEY = "lastSavedAt";
+let saveStatusFadeTimer: number | undefined;
+
+function formatSavedAt(iso: string): string {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString();
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay ? `Saved at ${time}` : `Saved ${d.toLocaleString()}`;
+}
+
+function showSaveStatus(text: string, kind: "ok" | "err" = "ok", persist = false): void {
+  if (saveStatusFadeTimer !== undefined) {
+    clearTimeout(saveStatusFadeTimer);
+    saveStatusFadeTimer = undefined;
+  }
+  saveStatusEl.textContent = text;
+  saveStatusEl.classList.remove("ok", "err");
+  saveStatusEl.classList.add(kind, "visible");
+  if (!persist) {
+    saveStatusFadeTimer = window.setTimeout(() => {
+      saveStatusEl.classList.remove("visible");
+    }, 4000);
+  }
+}
+
+async function loadLastSavedDisplay(): Promise<void> {
+  const { [STORAGE_LAST_SAVED_KEY]: lastSavedAt } = await chrome.storage.sync.get(STORAGE_LAST_SAVED_KEY);
+  if (typeof lastSavedAt === "string" && lastSavedAt) {
+    showSaveStatus(formatSavedAt(lastSavedAt), "ok", /* persist */ true);
+  }
+}
 
 function setBadge(kind: "ok" | "warn" | "err", text: string): void {
   statusBadge.className = `badge ${kind}`;
@@ -66,6 +99,7 @@ async function refreshStatus(): Promise<void> {
 
 saveBtn.addEventListener("click", async () => {
   saveBtn.disabled = true;
+  showSaveStatus("Saving…", "ok");
   try {
     await chrome.runtime.sendMessage({
       type: "set-settings",
@@ -76,7 +110,12 @@ saveBtn.addEventListener("click", async () => {
         enabled: enabledEl.checked,
       },
     });
+    const savedAt = new Date().toISOString();
+    await chrome.storage.sync.set({ [STORAGE_LAST_SAVED_KEY]: savedAt });
+    showSaveStatus(formatSavedAt(savedAt), "ok", /* persist */ true);
     await refreshStatus();
+  } catch (err) {
+    showSaveStatus(err instanceof Error ? `Save failed: ${err.message}` : "Save failed", "err");
   } finally {
     saveBtn.disabled = false;
   }
@@ -109,5 +148,6 @@ testBtn.addEventListener("click", async () => {
 });
 
 void loadSettings();
+void loadLastSavedDisplay();
 
 export {};
