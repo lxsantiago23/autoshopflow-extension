@@ -32,9 +32,26 @@ const ENDPOINT_RULES: readonly EndpointRule[] = [
   { resource: "vehicles",     pattern: /vehicle-data(?:-json)?\.php|getvehicles\.php|vehiclesearch\.php/ },
 ];
 
+// Set ?asfDebug=1 in any Shop Boss URL once to enable verbose XHR logging in
+// the page console so we can identify undiscovered endpoints. Persists for the
+// session via window.name (survives same-tab navigations, gone on tab close).
+const ASF_DEBUG = (() => {
+  try {
+    if (window.location.search.includes("asfDebug=1")) {
+      window.name = (window.name || "") + " __ASF_DEBUG__";
+    }
+    return (window.name || "").includes("__ASF_DEBUG__");
+  } catch {
+    return false;
+  }
+})();
+
 function matchEndpoint(url: string): ShopbossResourceKey | null {
   for (const rule of ENDPOINT_RULES) {
     if (rule.pattern.test(url)) return rule.resource;
+  }
+  if (ASF_DEBUG && /\.php(\?|$)/.test(url)) {
+    console.log("[AutoShop Flow][debug] unmatched XHR:", url);
   }
   return null;
 }
