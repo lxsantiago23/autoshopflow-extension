@@ -13,5 +13,6 @@
     "resolveJsonModule": true,
     "types": ["chrome"]
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*"],
+  "exclude": ["src/__tests__", "src/**/*.test.ts", "vitest.config.ts"]
 }
