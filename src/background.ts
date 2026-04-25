@@ -371,6 +371,10 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
   if (message.type === "set-settings") {
     void (async () => {
       await setSettings(message.settings);
+      // Clear any cached ingest error so the status badge reflects the fresh
+      // settings instead of a stale failure from before the user fixed config.
+      lastIngestError = null;
+      lastIngestOk = false;
       sendResponse({ ok: true });
     })();
     return true;
