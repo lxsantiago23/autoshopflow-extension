@@ -14,13 +14,17 @@
 interface EndpointRule {
   readonly resource: ShopbossResourceKey;
   readonly pattern: RegExp;
+  /** "json" (default): parse response as DataTables JSON. "html": parse response
+   *  body as HTML and pull appointment-shaped chunks via DOM/regex. */
+  readonly format?: "json" | "html";
 }
 
 // ShopBoss v2 uses PHP+DataTables AJAX, not REST endpoints.
 // Patterns discovered by inspecting Network tab on live ShopBoss pages.
 const ENDPOINT_RULES: readonly EndpointRule[] = [
-  // Appointment Calendar — calendardata.php returns {data:[...]} DataTables payload
-  { resource: "appointments", pattern: /calendardata\.php/ },
+  // Appointment Calendar — calendardata.php returns server-rendered HTML
+  // (text/html), not JSON. We parse the HTML to extract appointment chunks.
+  { resource: "appointments", pattern: /calendardata\.php/, format: "html" },
   // Customers list — customer-data-json.php returns {data:[...]} DataTables payload
   { resource: "customers",    pattern: /customer-data-json\.php/ },
   // Repair Orders — WIP search (open+closed), History search, Find RO
@@ -46,14 +50,102 @@ const ASF_DEBUG = (() => {
   }
 })();
 
-function matchEndpoint(url: string): ShopbossResourceKey | null {
+interface EndpointMatch {
+  resource: ShopbossResourceKey;
+  format: "json" | "html";
+}
+
+function matchEndpoint(url: string): EndpointMatch | null {
   for (const rule of ENDPOINT_RULES) {
-    if (rule.pattern.test(url)) return rule.resource;
+    if (rule.pattern.test(url)) {
+      return { resource: rule.resource, format: rule.format ?? "json" };
+    }
   }
   if (ASF_DEBUG && /\.php(\?|$)/.test(url)) {
     console.log("[AutoShop Flow][debug] unmatched XHR:", url);
   }
   return null;
+}
+
+/** Parse the calendardata.php HTML response into appointment-shaped records.
+ *  ShopBoss renders one block per appointment containing time-range text, a
+ *  customer name (often comma-separated LAST,FIRST), a CELL: phone label, and
+ *  vehicle info on a separate line. We harvest those four fields per block. */
+function parseAppointmentsFromHtml(html: string): unknown[] {
+  let doc: Document;
+  try {
+    doc = new DOMParser().parseFromString(html, "text/html");
+  } catch {
+    return [];
+  }
+
+  const records: Array<Record<string, string>> = [];
+  // Heuristic: any element whose text contains a "CELL:" or "(NNN) NNN-NNNN"
+  // phone is almost certainly an appointment block. Walk those, collect the
+  // surrounding block context.
+  const PHONE_RE = /\((\d{3})\)\s*(\d{3})-(\d{4})/;
+  const TIME_RE = /(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/;
+
+  // Try anchors first (FullCalendar/scheduler libs commonly use <a class="fc-event">),
+  // then fall back to any element containing CELL:.
+  const candidates = new Set<Element>();
+  doc.querySelectorAll("a, td, div").forEach((el) => {
+    const text = el.textContent ?? "";
+    if (PHONE_RE.test(text) || /CELL\s*:/i.test(text)) candidates.add(el);
+  });
+
+  for (const el of candidates) {
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    const phone = text.match(PHONE_RE);
+    const time = text.match(TIME_RE);
+    if (!phone) continue;
+
+    // Customer name: usually LAST,FIRST in caps before the CELL marker.
+    const beforePhone = text.split(/CELL\s*:/i)[0] ?? "";
+    const nameMatch = beforePhone.match(/([A-Z][A-Z'\- ]+,\s*[A-Z][A-Z'\- ]+)/);
+
+    // Vehicle: a "YYYY MAKE MODEL ..." pattern after the phone number.
+    const afterPhone = text.split(phone[0])[1] ?? "";
+    const vehicleMatch = afterPhone.match(/((?:19|20)\d{2}\s+[A-Z][A-Z0-9]+(?:\s+[A-Z0-9-]+)+)/);
+
+    records.push({
+      id: `${nameMatch?.[1] ?? phone[0]}|${time?.[0] ?? ""}`.replace(/\s+/g, "_"),
+      customer_name: nameMatch?.[1]?.trim() ?? "",
+      phone: phone[0],
+      vehicle_name: vehicleMatch?.[1]?.trim() ?? "",
+      time: time?.[0] ?? "",
+      // Try to detect the day column header by walking up to nearest <td>/<th>
+      // ancestor and reading any sibling header — best-effort.
+      schedule_date: findDateHeader(el),
+    });
+  }
+
+  // Dedup by id
+  const seen = new Set<string>();
+  const unique = records.filter((r) => {
+    if (seen.has(r.id)) return false;
+    seen.add(r.id);
+    return true;
+  });
+
+  if (ASF_DEBUG) {
+    console.log(`[AutoShop Flow][debug] parsed ${unique.length} appointments from HTML (${records.length} raw)`);
+  }
+  return unique;
+}
+
+function findDateHeader(el: Element): string {
+  // Walk up the tree looking for a sibling header containing a date pattern.
+  let cur: Element | null = el;
+  for (let depth = 0; cur && depth < 6; depth++) {
+    const headerSibling = cur.previousElementSibling
+      ?? cur.parentElement?.querySelector("th, .day-header");
+    const txt = headerSibling?.textContent ?? "";
+    const m = txt.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+    if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+    cur = cur.parentElement;
+  }
+  return "";
 }
 
 function extractRecords(payload: unknown): unknown[] {
@@ -88,15 +180,24 @@ window.fetch = async function patchedFetch(input: RequestInfo | URL, init?: Requ
   const res = await originalFetch(input, init);
   try {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    const resource = matchEndpoint(url);
-    if (resource && res.ok) {
+    const match = matchEndpoint(url);
+    if (match && res.ok) {
       const clone = res.clone();
-      void clone.json().then((payload) => {
-        const records = extractRecords(payload);
-        postToBackground(resource, records);
-      }).catch(() => {
-        // Non-JSON response — ignore
-      });
+      if (match.format === "html") {
+        void clone.text().then((html) => {
+          const records = parseAppointmentsFromHtml(html);
+          postToBackground(match.resource, records);
+        }).catch(() => {
+          /* ignore */
+        });
+      } else {
+        void clone.json().then((payload) => {
+          const records = extractRecords(payload);
+          postToBackground(match.resource, records);
+        }).catch(() => {
+          /* non-JSON response — ignore */
+        });
+      }
     }
   } catch {
     // never break the original fetch
@@ -108,26 +209,31 @@ window.fetch = async function patchedFetch(input: RequestInfo | URL, init?: Requ
 const OriginalXHR = window.XMLHttpRequest;
 class PatchedXHR extends OriginalXHR {
   private __asfUrl = "";
-  private __asfResource: ShopbossResourceKey | null = null;
+  private __asfMatch: EndpointMatch | null = null;
 
   override open(method: string, url: string | URL, ...rest: unknown[]): void {
     this.__asfUrl = typeof url === "string" ? url : url.toString();
-    this.__asfResource = matchEndpoint(this.__asfUrl);
+    this.__asfMatch = matchEndpoint(this.__asfUrl);
     // @ts-expect-error — passthrough
     super.open(method, url, ...rest);
   }
 
   override send(body?: Document | XMLHttpRequestBodyInit | null): void {
-    if (this.__asfResource) {
+    if (this.__asfMatch) {
       this.addEventListener("load", () => {
-        try {
-          if (this.status >= 200 && this.status < 300 && typeof this.responseText === "string") {
+        if (!(this.status >= 200 && this.status < 300) || typeof this.responseText !== "string") return;
+        if (!this.__asfMatch) return;
+        if (this.__asfMatch.format === "html") {
+          const records = parseAppointmentsFromHtml(this.responseText);
+          postToBackground(this.__asfMatch.resource, records);
+        } else {
+          try {
             const payload = JSON.parse(this.responseText);
             const records = extractRecords(payload);
-            if (this.__asfResource) postToBackground(this.__asfResource, records);
+            postToBackground(this.__asfMatch.resource, records);
+          } catch {
+            // not JSON — ignore
           }
-        } catch {
-          // not JSON — ignore
         }
       });
     }
