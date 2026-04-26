@@ -72,6 +72,10 @@ function matchEndpoint(url: string): EndpointMatch | null {
  *  customer name (often comma-separated LAST,FIRST), a CELL: phone label, and
  *  vehicle info on a separate line. We harvest those four fields per block. */
 function parseAppointmentsFromHtml(html: string): unknown[] {
+  if (ASF_DEBUG) {
+    const head = html.slice(0, 600).replace(/\s+/g, " ").trim();
+    console.log(`[AutoShop Flow][debug] calendardata.php response head (${html.length} bytes total):`, head);
+  }
   let doc: Document;
   try {
     doc = new DOMParser().parseFromString(html, "text/html");
