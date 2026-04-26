@@ -22,9 +22,10 @@ interface EndpointRule {
 // ShopBoss v2 uses PHP+DataTables AJAX, not REST endpoints.
 // Patterns discovered by inspecting Network tab on live ShopBoss pages.
 const ENDPOINT_RULES: readonly EndpointRule[] = [
-  // Appointment Calendar — calendardata.php returns server-rendered HTML
-  // (text/html), not JSON. We parse the HTML to extract appointment chunks.
-  { resource: "appointments", pattern: /calendardata\.php/, format: "html" },
+  // Appointment Calendar — calendardata.php returns a top-level JSON array
+  // even though its Content-Type header says text/html. extractRecords()
+  // handles top-level arrays.
+  { resource: "appointments", pattern: /calendardata\.php/ },
   // Customers list — customer-data-json.php returns {data:[...]} DataTables payload
   { resource: "customers",    pattern: /customer-data-json\.php/ },
   // Repair Orders — WIP search (open+closed), History search, Find RO
