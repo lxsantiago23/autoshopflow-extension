@@ -35,6 +35,11 @@ const ENDPOINT_RULES: readonly EndpointRule[] = [
   { resource: "employees",    pattern: /employee-data(?:-json)?\.php|getemployees\.php/ },
   // Vehicles — vehicle lookup on RO detail (endpoint TBD)
   { resource: "vehicles",     pattern: /vehicle-data(?:-json)?\.php|getvehicles\.php|vehiclesearch\.php/ },
+  // Tech Activities — popover shown on first WIP login. Real endpoint not yet
+  // confirmed; permissive pattern catches any techactivity/techstory/wip-activity
+  // PHP endpoint. Format=html because the response is the HTML row markup the
+  // popover renders. Tightens once we capture the first real URL via ?asfDebug=1.
+  { resource: "techActivities", pattern: /techactivit(?:y|ies)|techstor(?:y|ies)|wip[\-_]?activit/i, format: "html" },
 ];
 
 // Set ?asfDebug=1 in any Shop Boss URL once to enable verbose XHR logging in
@@ -139,6 +144,59 @@ function parseAppointmentsFromHtml(html: string): unknown[] {
   return unique;
 }
 
+/** Parse the ShopBoss tech-activity feed (popover shown on first WIP login).
+ *  Each entry looks like: "04/27/2026 11:26:12 AM - Tech story updated on RO 7280".
+ *  We tokenize line-by-line to avoid being coupled to any specific DOM shape —
+ *  the same regex works whether the response is full HTML or a JSON-wrapped
+ *  string blob. */
+function parseTechActivitiesFromHtml(html: string): unknown[] {
+  if (ASF_DEBUG) {
+    console.log(`[AutoShop Flow][debug] tech-activity response head (${html.length} bytes):`, html.slice(0, 400).replace(/\s+/g, " ").trim());
+  }
+  // Strip tags so the line-regex sees plain text. Keep newlines from <br> and
+  // block-level closers so multi-row responses still split cleanly.
+  const text = html
+    .replace(/<\s*br\s*\/?\s*>/gi, "\n")
+    .replace(/<\/(tr|li|p|div)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&");
+
+  // Pattern: MM/DD/YYYY HH:MM:SS [AM|PM] - <summary> on RO <number>
+  const ENTRY_RE = /(\d{1,2}\/\d{1,2}\/\d{2,4})\s+(\d{1,2}:\d{2}:\d{2})\s*(AM|PM)?\s*[-–]\s*(.+?)\s+on\s+RO\s*#?(\d+)/gi;
+
+  const records: Array<Record<string, string>> = [];
+  for (const m of text.matchAll(ENTRY_RE)) {
+    const datePart = m[1];
+    const timePart = m[2];
+    const meridiem = m[3] ?? "";
+    const summary = (m[4] ?? "").trim();
+    const ro = m[5] ?? "";
+
+    // Normalize to ISO-ish for client-side sort/group.
+    const [mm, dd, yyRaw] = datePart.split("/");
+    const yyyy = yyRaw.length === 2 ? "20" + yyRaw : yyRaw;
+    let [hh, min, ss] = timePart.split(":");
+    if (meridiem.toUpperCase() === "PM" && hh !== "12") hh = String(Number(hh) + 12);
+    if (meridiem.toUpperCase() === "AM" && hh === "12") hh = "00";
+    const isoLocal = `${yyyy}-${mm.padStart(2,"0")}-${dd.padStart(2,"0")}T${hh.padStart(2,"0")}:${min}:${ss}`;
+
+    const id = `${isoLocal}|${ro}|${summary}`.replace(/\s+/g, "_");
+    records.push({
+      id,
+      timestamp: isoLocal,
+      ro_number: ro,
+      summary,
+      raw_text: m[0].trim(),
+    });
+  }
+
+  if (ASF_DEBUG) {
+    console.log(`[AutoShop Flow][debug] parsed ${records.length} tech activities`);
+  }
+  return records;
+}
+
 function findDateHeader(el: Element): string {
   // Walk up the tree looking for a sibling header containing a date pattern.
   let cur: Element | null = el;
@@ -190,7 +248,9 @@ window.fetch = async function patchedFetch(input: RequestInfo | URL, init?: Requ
       const clone = res.clone();
       if (match.format === "html") {
         void clone.text().then((html) => {
-          const records = parseAppointmentsFromHtml(html);
+          const records = match.resource === "techActivities"
+            ? parseTechActivitiesFromHtml(html)
+            : parseAppointmentsFromHtml(html);
           postToBackground(match.resource, records);
         }).catch(() => {
           /* ignore */
@@ -229,7 +289,9 @@ class PatchedXHR extends OriginalXHR {
         if (!(this.status >= 200 && this.status < 300) || typeof this.responseText !== "string") return;
         if (!this.__asfMatch) return;
         if (this.__asfMatch.format === "html") {
-          const records = parseAppointmentsFromHtml(this.responseText);
+          const records = this.__asfMatch.resource === "techActivities"
+            ? parseTechActivitiesFromHtml(this.responseText)
+            : parseAppointmentsFromHtml(this.responseText);
           postToBackground(this.__asfMatch.resource, records);
         } else {
           try {

@@ -70,11 +70,12 @@ const DEFAULTS: StoredSettings = {
 // In-memory buffer — reset on flush. Keyed by record id to deduplicate
 // DataTables double-draw and page revisits.
 const buffer: Record<ShopbossResourceKey, Map<string, unknown>> = {
-  appointments: new Map(),
-  customers:    new Map(),
-  employees:    new Map(),
-  repairOrders: new Map(),
-  vehicles:     new Map(),
+  appointments:   new Map(),
+  customers:      new Map(),
+  employees:      new Map(),
+  repairOrders:   new Map(),
+  vehicles:       new Map(),
+  techActivities: new Map(),
 };
 
 let lastIngestAt: string | null = null;
@@ -113,7 +114,7 @@ function hasBufferedRecords(): boolean {
 }
 
 function snapshotAndClearBuffer(): Record<ShopbossResourceKey, unknown[]> {
-  const keys: ShopbossResourceKey[] = ["appointments", "customers", "employees", "repairOrders", "vehicles"];
+  const keys: ShopbossResourceKey[] = ["appointments", "customers", "employees", "repairOrders", "vehicles", "techActivities"];
   const snapshot = {} as Record<ShopbossResourceKey, unknown[]>;
   for (const key of keys) {
     // Take the most recent MAX_RECORDS_PER_RESOURCE entries (Maps preserve insertion order)
@@ -164,7 +165,7 @@ async function flushBuffer(): Promise<void> {
         companyId: settings.companyId,
         extensionVersion: EXTENSION_VERSION,
         records,
-        enabledResources: ["appointments", "customers", "employees", "repairOrders", "vehicles"],
+        enabledResources: ["appointments", "customers", "employees", "repairOrders", "vehicles", "techActivities"],
       }),
     });
 
@@ -358,11 +359,12 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
         lastIngestError,
         lastIngestErrorDescription: lastIngestError ? describeError(lastIngestError) : null,
         bufferCounts: {
-          appointments: buffer.appointments.size,
-          customers:    buffer.customers.size,
-          employees:    buffer.employees.size,
-          repairOrders: buffer.repairOrders.size,
-          vehicles:     buffer.vehicles.size,
+          appointments:   buffer.appointments.size,
+          customers:      buffer.customers.size,
+          employees:      buffer.employees.size,
+          repairOrders:   buffer.repairOrders.size,
+          vehicles:       buffer.vehicles.size,
+          techActivities: buffer.techActivities.size,
         },
       });
     })();

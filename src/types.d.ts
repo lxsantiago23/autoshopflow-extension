@@ -9,7 +9,8 @@ declare type ShopbossResourceKey =
   | "customers"
   | "employees"
   | "repairOrders"
-  | "vehicles";
+  | "vehicles"
+  | "techActivities";
 
 declare interface AsfMessage {
   __asf: true;
